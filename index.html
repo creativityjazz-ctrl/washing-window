@@ -39,6 +39,10 @@ button.alt{background:var(--card);color:var(--tx);border:1px solid var(--bd)}
 a{color:var(--p)}
 :focus-visible{outline:3px solid var(--p);outline-offset:2px}
 .sr{position:absolute;left:-9999px}
+.days{display:flex;gap:6px;overflow-x:auto;margin-top:12px;padding-bottom:4px}
+.dayb{flex:0 0 auto;min-width:76px;display:flex;flex-direction:column;align-items:center;gap:3px;background:var(--card);color:var(--tx);border:1px solid var(--bd);padding:8px 6px;font-size:.8rem}
+.dayb.sel{border:2px solid var(--p)}
+.dayb i{display:block;width:100%;height:5px;border-radius:3px}
 </style>
 </head>
 <body>
@@ -64,9 +68,7 @@ a{color:var(--p)}
   <div id="res"></div>
 </div>
 <div id="msg" role="status" aria-live="polite"></div>
-<div class="row" style="margin-top:12px">
-  <button id="d0" aria-pressed="true">Today</button><button id="d1" class="alt" aria-pressed="false">Tomorrow</button>
-</div>
+<div id="days" class="days" role="group" aria-label="Choose a day"></div>
 <div id="out" aria-live="polite"></div>
 <p class="mu sm">Estimates only: based on dryness of the air, wind, sun and rain chance. Your location stays on your device. No accounts, no tracking. Weather data by <a href="https://open-meteo.com/">Open-Meteo.com</a>.</p>
 
@@ -107,7 +109,7 @@ async function load(){
   say('');$('#out').innerHTML='<p class="mu">Loading forecast…</p>';
   const key=`${loc.lat.toFixed(2)},${loc.lon.toFixed(2)}`;
   try{
-    const u=`https://api.open-meteo.com/v1/forecast?latitude=${loc.lat}&longitude=${loc.lon}&hourly=temperature_2m,relative_humidity_2m,wind_speed_10m,precipitation_probability,precipitation,shortwave_radiation,is_day&timezone=auto&forecast_days=3`;
+    const u=`https://api.open-meteo.com/v1/forecast?latitude=${loc.lat}&longitude=${loc.lon}&hourly=temperature_2m,relative_humidity_2m,wind_speed_10m,precipitation_probability,precipitation,shortwave_radiation,is_day&timezone=auto&forecast_days=7`;
     const r=await fetch(u);if(!r.ok)throw 0;const j=await r.json(),q=j.hourly;
     tz=j.timezone;stale=null;
     data=q.time.map((t,i)=>({time:t,t:q.temperature_2m[i],rh:q.relative_humidity_2m[i],w:q.wind_speed_10m[i],
@@ -121,33 +123,50 @@ async function load(){
   render();
 }
 
-function render(){
-  const now=nowIn(tz),target=addDay(now.ymd,day);
+function analyse(n){
+  const now=nowIn(tz),target=addDay(now.ymd,n);
   let hrs=data.filter(x=>x.time.startsWith(target)&&x.day).map(x=>({...x,h:+x.time.slice(11,13)}));
-  if(day===0)hrs=hrs.filter(x=>x.h>=now.h);
+  if(n===0)hrs=hrs.filter(x=>x.h>=now.h);
   hrs.forEach(x=>{x.s=score(x);x.rain=rainy(x)});
+  let best=null,cur=[];
+  const flush=()=>{if(cur.length){const t=cur.reduce((a,x)=>a+x.s,0);if(!best||t>best.t)best={t,hs:cur}}cur=[]};
+  hrs.forEach(x=>{const ok=x.s>=30&&!x.rain;
+    if(ok&&(!cur.length||x.h===cur[cur.length-1].h+1))cur.push(x);else{flush();if(ok)cur=[x]}});flush();
+  if(best){
+    let p=0,end=best.hs.length;
+    for(let i=0;i<best.hs.length;i++){p+=best.hs[i].s*0.35;if(p>=95){end=i+1;break}}
+    best.hs=best.hs.slice(0,end);best.p=Math.min(100,Math.round(p));
+    best.q=Math.round(best.hs.reduce((a,x)=>a+x.s,0)/end);
+  }
+  return{hrs,best,target,has:data.some(x=>x.time.startsWith(target))};
+}
+const dname=(ymd,o)=>new Date(ymd+'T12:00:00Z').toLocaleDateString(undefined,{...o,timeZone:'UTC'});
+
+function render(){
+  const now=nowIn(tz);
+  const all=[0,1,2,3,4,5,6].map(analyse).map((a,n)=>({...a,n})).filter(a=>a.has);
+  if(day>=all.length)day=0;
+  $('#days').innerHTML=all.map(a=>{
+    const q=!a.hrs.length?['None',0]:a.best?label(a.best.q):['Poor',0];
+    const nm=a.n===0?'Today':dname(a.target,{weekday:'short',day:'numeric'});
+    return `<button class="dayb ${a.n===day?'sel':''}" data-n="${a.n}" aria-pressed="${a.n===day}"><span>${nm}</span><i class="k${q[1]}"></i><span>${a.hrs.length?q[0]:'Done'}</span></button>`}).join('');
+  document.querySelectorAll('.dayb').forEach(b=>b.onclick=()=>{day=+b.dataset.n;render()});
+  const {hrs,best,target}=all[day];
+  const dn=day===0?'today':day===1?'tomorrow':dname(target,{weekday:'long'});
   let html='';
   if(stale)html+=`<div class="card sm warn">You're offline. Showing the forecast saved ${new Date(stale).toLocaleString()}, which may be out of date.</div>`;
   if(day===0){
     const soon=data.find(x=>{const h=+x.time.slice(11,13);return x.time.startsWith(now.ymd)&&h>now.h&&h<=now.h+3&&(x.pp>=40||x.pr>=0.1)});
     if(soon)html+=`<div class="card warn">Rain likely around ${fmt(+soon.time.slice(11,13))}. Bring washing in before then.</div>`;
   }
-  let best=null,cur=[];
-  const flush=()=>{if(cur.length){const t=cur.reduce((a,x)=>a+x.s,0);if(!best||t>best.t)best={t,hs:cur}}cur=[]};
-  hrs.forEach(x=>{const ok=x.s>=30&&!x.rain;
-    if(ok&&(!cur.length||x.h===cur[cur.length-1].h+1))cur.push(x);else{flush();if(ok)cur=[x]}});flush();
-
-  if(!hrs.length)html+=`<div class="card"><div class="big">No daylight hours left</div><div class="mu">Check tomorrow.</div></div>`;
-  else if(!best)html+=`<div class="card"><div class="big">Skip the line ${day?'tomorrow':'today'}</div><div class="mu">${dryer?'No decent drying window. Go straight to the dryer.':'No decent drying window. Dry indoors on an airer with good airflow.'}</div></div>`;
+  if(!hrs.length)html+=`<div class="card"><div class="big">No daylight hours left</div><div class="mu">Check another day.</div></div>`;
+  else if(!best)html+=`<div class="card"><div class="big">Skip the line ${dn}</div><div class="mu">${dryer?'No decent drying window. Go straight to the dryer.':'No decent drying window. Dry indoors on an airer with good airflow.'}</div></div>`;
   else{
-    let p=0,end=best.hs.length;
-    for(let i=0;i<best.hs.length;i++){p+=best.hs[i].s*0.35;if(p>=95){end=i+1;break}}
-    best.hs=best.hs.slice(0,end);best.p=Math.min(100,Math.round(p));
-    const a=best.hs[0].h,b=best.hs[end-1].h+1;
+    const end=best.hs.length,a=best.hs[0].h,b=best.hs[end-1].h+1;
     const avg=k=>Math.round(best.hs.reduce((s,x)=>s+x[k],0)/end);
     const mins=best.p>=95?10:Math.max(10,100-best.p);
     const tail=dryer?`, then roughly <b>${mins} min</b> in the dryer.`:(best.p>=95?'. Should be dry by then.':'. Finish the rest on an indoor airer.');
-    html+=`<div class="card"><div class="mu sm">Best window ${day?'tomorrow':'today'}</div>
+    html+=`<div class="card"><div class="mu sm">Best window ${dn}</div>
       <div class="big">Hang out by ${fmt(a)}, bring in by ${fmt(b)}</div>
       <div>Expect about <b>${best.p}% dry</b>${tail}</div>
       <div class="mu sm" style="margin-top:6px">${imperial?Math.round(avg('t')*9/5+32)+'°F':avg('t')+'°C'}, ${avg('rh')}% humidity, ${imperial?Math.round(avg('w')*0.621371)+' mph':avg('w')+' km/h'} wind</div></div>`;
@@ -158,13 +177,12 @@ function render(){
       hrs.map(x=>`<div class="col ${inWin(x.h)?'win':''}" role="listitem" aria-label="${fmt(x.h)}: ${label(x.s)[0]} drying${x.rain?', rain likely':''}${inWin(x.h)?', in best window':''}"><div>${x.rain?'💧':''}</div><div class="bar k${label(x.s)[1]}" style="height:${Math.max(8,x.s)}%"></div><div>${label(x.s)[0]}</div><div>${fmt(x.h)}</div></div>`).join('')+
       '</div><div class="mu sm" style="margin-top:8px">Taller and greener means better drying.</div></div>';
   }
+  if(day>=4)html+='<p class="mu sm">Forecasts further ahead are less certain. Check again closer to the day.</p>';
   $('#out').innerHTML=html;
 }
 
-function setDay(n){day=n;$('#d0').setAttribute('aria-pressed',n?'false':'true');$('#d1').setAttribute('aria-pressed',n?'true':'false');$('#d0').className=n?'alt':'';$('#d1').className=n?'':'alt';if(data.length)render()}
 $('#un').onchange=e=>{imperial=e.target.value==='i';try{localStorage.setItem('units',e.target.value)}catch(_){}if(data.length)render()};
 $('#ck').onchange=e=>{clock24=e.target.value==='24';try{localStorage.setItem('clock',e.target.value)}catch(_){}if(data.length)render()};
-$('#d0').onclick=()=>setDay(0);$('#d1').onclick=()=>setDay(1);
 $('#dr').onchange=e=>{dryer=e.target.value==='yes';try{localStorage.setItem('dryer',dryer?'yes':'no')}catch(_){}if(data.length)render()};
 
 async function search(){
