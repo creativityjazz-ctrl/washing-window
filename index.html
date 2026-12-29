@@ -42,6 +42,10 @@ a{color:var(--p)}
       <option value="no">No dryer (line / airer)</option>
     </select>
   </div>
+  <div class="row" style="margin-top:8px">
+    <select id="un" aria-label="Units"><option value="m">°C, km/h</option><option value="i">°F, mph</option></select>
+    <select id="ck" aria-label="Clock"><option value="12">12-hour clock</option><option value="24">24-hour clock</option></select>
+  </div>
   <div id="res"></div>
 </div>
 <div id="msg"></div>
@@ -53,8 +57,12 @@ a{color:var(--p)}
 
 <script>
 const $=s=>document.querySelector(s), pad=n=>String(n).padStart(2,'0');
-const fmt=h=>`${h%12||12}${h%24<12?'am':'pm'}`;
+const fmt=h=>clock24?`${pad(h%24)}:00`:`${h%12||12}${h%24<12?'am':'pm'}`;
 let loc=null,tz=undefined,day=0,data=[],stale=null,dryer=true;
+const lang=navigator.language||'en';
+let imperial=lang==='en-US',clock24=['h23','h24'].includes(new Intl.DateTimeFormat(lang,{hour:'numeric'}).resolvedOptions().hourCycle);
+try{const u=localStorage.getItem('units');if(u)imperial=u==='i';const c=localStorage.getItem('clock');if(c)clock24=c==='24'}catch(e){}
+$('#un').value=imperial?'i':'m';$('#ck').value=clock24?'24':'12';
 try{const s=JSON.parse(localStorage.getItem('loc'));if(s&&s.lat!=null)loc=s}catch(e){}
 try{dryer=localStorage.getItem('dryer')!=='no'}catch(e){}
 $('#dr').value=dryer?'yes':'no';
@@ -127,7 +135,7 @@ function render(){
     html+=`<div class="card"><div class="mu sm">Best window ${day?'tomorrow':'today'}</div>
       <div class="big">Hang out by ${fmt(a)}, bring in by ${fmt(b)}</div>
       <div>Expect about <b>${best.p}% dry</b>${tail}</div>
-      <div class="mu sm" style="margin-top:6px">${avg('t')}°C, ${avg('rh')}% humidity, ${avg('w')} km/h wind</div></div>`;
+      <div class="mu sm" style="margin-top:6px">${imperial?Math.round(avg('t')*9/5+32)+'°F':avg('t')+'°C'}, ${avg('rh')}% humidity, ${imperial?Math.round(avg('w')*0.621371)+' mph':avg('w')+' km/h'} wind</div></div>`;
   }
   if(hrs.length){
     const inWin=h=>best&&best.hs.some(x=>x.h===h);
@@ -139,6 +147,8 @@ function render(){
 }
 
 function setDay(n){day=n;$('#d0').className=n?'alt':'';$('#d1').className=n?'':'alt';if(data.length)render()}
+$('#un').onchange=e=>{imperial=e.target.value==='i';try{localStorage.setItem('units',e.target.value)}catch(_){}if(data.length)render()};
+$('#ck').onchange=e=>{clock24=e.target.value==='24';try{localStorage.setItem('clock',e.target.value)}catch(_){}if(data.length)render()};
 $('#d0').onclick=()=>setDay(0);$('#d1').onclick=()=>setDay(1);
 $('#dr').onchange=e=>{dryer=e.target.value==='yes';try{localStorage.setItem('dryer',dryer?'yes':'no')}catch(_){}if(data.length)render()};
 
